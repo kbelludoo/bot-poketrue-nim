@@ -1,5 +1,5 @@
 import std/[asyncdispatch, json, os, strutils, strformat, random]
-import types, catalog, stealth, supervisor, dashboard, bot
+import types, catalog, stealth, supervisor, dashboard, bot, mini_ia
 
 const DefaultAccountsExample = staticRead("accounts.example.json")
 
@@ -13,22 +13,44 @@ proc formatNumber(n: int64): string =
 
 proc runTicker(sup: Supervisor) {.async.} =
   var tick: int64 = 0
+  var miniIa = novaMiniIaPokeTrue()
+  var expAnterior: int64 = -1
+  var ticksSemMudanca = 0
   while true:
-    let jitter = 0.8 + rand(0.4)
-    await sleepAsync((4000.0 * jitter).int)
     inc tick
 
     var totalKills: int64 = 0
     var totalGold: int64 = 0
     var totalExp: int64 = 0
+    var somaNivel = 0
     let bots = sup.getBots()
 
     for b in bots:
       totalKills += b.kills
       totalGold += b.gold
       totalExp += b.exp
+      somaNivel += b.currentLevel
+
+    let variacao = if expAnterior < 0: 0.0
+                   else: (totalExp - expAnterior).float * 15.0
+    if expAnterior >= 0 and totalExp == expAnterior:
+      inc ticksSemMudanca
+    else:
+      ticksSemMudanca = 0
+    expAnterior = totalExp
+    # Mini IA especialista: ajusta so o intervalo deste log.
+    let medidas = MedidasPokeTrue(
+      contasAtivas: bots.len.float,
+      variacaoExpMin: variacao,
+      nivelMedio: if bots.len > 0:
+                    somaNivel.float / bots.len.float else: 0.0,
+      minutosSemMudanca: ticksSemMudanca.float / 15.0)
+    let intervalo = miniIa.intervaloTickerMs(medidas)
+    miniIa.registrarResultado(medidas, variacao > 0.0)
 
     echo fmt"[Console Ticker #{tick}] Contas: {bots.len} | Kills: {totalKills} | PokeDollars: {formatNumber(totalGold)} | Exp: {formatNumber(totalExp)}"
+    let jitter = 0.8 + rand(0.4)
+    await sleepAsync((intervalo.float * jitter).int)
 
 proc main() =
   echo "================================================================================"
